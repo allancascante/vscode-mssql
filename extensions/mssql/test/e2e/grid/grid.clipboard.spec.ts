@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { FrameLocator, Locator } from "@playwright/test";
+import { EOL } from "os";
 import { test, expect } from "../baseFixtures";
 import { useSharedVsCodeLifecycle } from "../utils/testLifecycle";
 import {
@@ -12,6 +13,7 @@ import {
     getModifierKey,
     readClipboard,
     releaseClipboardLock,
+    runCommandFromPalette,
 } from "../utils/testHelpers";
 import { GRID_KEYS, getGridLaunchConfig } from "./gridLaunchConfig";
 import {
@@ -31,6 +33,90 @@ import {
 } from "./gridActions";
 import { GUID_VALUE, MIXED_TYPES_QUERY, MIXED_TYPES_ROW_COUNT } from "./gridFixtures";
 import { testCases } from "../utils/testCases";
+
+for (const queryStudio of [false, true]) {
+    for (const includeHeaders of [false, true]) {
+        test.describe(`Single-cell clipboard: ${queryStudio ? "Query Studio" : "default grid"}, headers ${includeHeaders ? "on" : "off"}`, () => {
+            let resultsFrame: FrameLocator;
+            let grid: Locator;
+            const getContext = useSharedVsCodeLifecycle({
+                launchOptions: {
+                    initialConfig: getGridLaunchConfig({
+                        "mssql.copyIncludeHeaders": includeHeaders,
+                        ...(queryStudio
+                            ? {
+                                  "mssql.enableExperimentalFeatures": true,
+                                  "mssql.sqlDataPlane.enabled": true,
+                                  "mssql.queryStudio.enabled": true,
+                              }
+                            : {}),
+                    }),
+                },
+                afterLaunch: async ({ electronApp, page }) => {
+                    const sql = "SELECT N'cell text' AS sample_column;";
+                    if (!queryStudio) {
+                        const staged = await stageQuery(electronApp, page, sql);
+                        resultsFrame = staged.resultsFrame;
+                        grid = staged.grid;
+                        return;
+                    }
+
+                    await runCommandFromPalette(
+                        page,
+                        "MS SQL: Query Studio: New Query",
+                        "MS SQL: Query Studio: New Query",
+                    );
+                    const frame = page.locator(".webview:visible");
+                    await expect(frame).toHaveCount(1);
+                    const name = await frame.getAttribute("name");
+                    resultsFrame = page
+                        .frameLocator(`.webview[name="${name}"]`)
+                        .frameLocator("#active-frame");
+                    await resultsFrame
+                        .getByTitle("Connect to a SQL Server", { exact: true })
+                        .click();
+                    await page.getByRole("option", { name: /^e2e-grid/ }).click();
+                    await expect(
+                        resultsFrame.getByTitle("Change connection", { exact: true }),
+                    ).toBeVisible({ timeout: 60_000 });
+                    await resultsFrame.locator(".monaco-editor .view-lines").click();
+                    await page.keyboard.insertText(sql);
+                    await resultsFrame.getByTitle("Execute (F5 / Ctrl+E)", { exact: true }).click();
+                    await expect(
+                        resultsFrame.getByText("Query executed successfully.", { exact: true }),
+                    ).toBeVisible({ timeout: 60_000 });
+                    await resultsFrame.getByRole("tab", { name: /^Results/ }).click();
+                    grid = resultsFrame.locator(".fluent-result-grid").first();
+                    await expect(grid).toHaveAttribute("data-row-count", "1");
+                },
+            });
+
+            for (const action of ["shortcut", "Copy", "Copy with Headers"] as const) {
+                test(`copies exactly one cell using ${action}`, async () => {
+                    const { electronApp, page } = getContext();
+                    await acquireClipboardLock();
+                    try {
+                        await clearClipboard(electronApp);
+                        await clickCell(grid, 0, 0);
+                        if (action === "shortcut") {
+                            await page.keyboard.press(`${getModifierKey()}+C`);
+                        } else {
+                            await openCellContextMenu(grid, 0, 0);
+                            await clickMenuItem(resultsFrame, action);
+                        }
+                        const expected =
+                            includeHeaders || action === "Copy with Headers"
+                                ? `sample_column${EOL}cell text`
+                                : "cell text";
+                        await expect.poll(() => readClipboard(electronApp)).toBe(expected);
+                    } finally {
+                        await releaseClipboardLock();
+                    }
+                });
+            }
+        });
+    }
+}
 
 /**
  * Clipboard and cell-formatting coverage for the results grid.
