@@ -161,6 +161,9 @@ export const DesignerMainPane = () => {
                         }}
                         autoFocus // initial focus
                         onBlur={(_event) => {
+                            if (tableName === (model!["name"] as InputBoxProperties).value) {
+                                return;
+                            }
                             context.processTableEdit({
                                 source: "TabsView",
                                 type: DesignerEditType.Update,
