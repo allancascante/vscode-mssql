@@ -31,6 +31,7 @@ suite("TableDesignerWebviewController tests", () => {
     let mockSqlDocumentService: sinon.SinonStubbedInstance<SqlDocumentService>;
     let newQueryStub: sinon.SinonStub;
     const tableName = "TestTable";
+    let nodeType = "Table";
     let mockResult: any;
     let mockTableChangeInfo: any;
     let mockPayload: any;
@@ -59,7 +60,8 @@ suite("TableDesignerWebviewController tests", () => {
         );
 
         treeNode = sandbox.createStubInstance(TreeNodeInfo);
-        sandbox.stub(treeNode, "nodeType").get(() => "Table");
+        nodeType = "Table";
+        sandbox.stub(treeNode, "nodeType").get(() => nodeType);
         sandbox.stub(treeNode, "nodePath").get(() => "localhost,1433/Databases");
         treeNode.label = tableName as any;
         sandbox.stub(treeNode, "context").get(
@@ -182,6 +184,24 @@ suite("TableDesignerWebviewController tests", () => {
                 }),
             }),
         );
+    });
+
+    test("should only prompt to restore a new table after it is edited", async () => {
+        nodeType = "Database";
+        await (controller as any).initialize();
+
+        expect((controller as any)._options.showRestorePromptAfterClose).to.be.false;
+
+        mockTableDesignerService.processTableEdit.resolves({
+            issues: [],
+            view: {},
+            viewModel: {},
+            isValid: true,
+        } as td.DesignerEditResult<td.TableDesignerView>);
+
+        await controller["_reducerHandlers"].get("processTableEdit")(controller.state, mockPayload);
+
+        expect((controller as any)._options.showRestorePromptAfterClose).to.be.true;
     });
 
     test("should call processTableEdit in processTableEdit reducer", async () => {
