@@ -451,6 +451,102 @@ suite("SchemaCompareWebViewController Tests", () => {
         expect(globalStateGet).to.have.been.calledWith("mssql.schemaCompare.groupBy", "type");
     });
 
+    test("fresh comparison applies saved object type choices to current defaults", () => {
+        globalStateGet.withArgs("mssql.schemaCompare.objectTypes").returns({
+            aggregates: true,
+            applicationroles: false,
+            removedtype: true,
+        });
+        const defaults = structuredClone(deploymentOptionsResultMock);
+        defaults.defaultDeploymentOptions.excludeObjectTypes.value.push("ApplicationRoles");
+
+        const fresh = new SchemaCompareWebViewController(
+            mockContext,
+            undefined,
+            undefined,
+            false,
+            schemaCompareService,
+            connectionManagerStub,
+            defaults,
+            schemaCompareWebViewTitle,
+        );
+
+        expect(
+            fresh.state.defaultDeploymentOptionsResult.defaultDeploymentOptions.excludeObjectTypes
+                .value,
+        ).to.deep.equal([...deploymentOptions.excludeObjectTypes.value, "aggregates"]);
+        expect(defaults.defaultDeploymentOptions.excludeObjectTypes.value).to.include(
+            "ApplicationRoles",
+        );
+        fresh.panel.dispose();
+    });
+
+    test("confirm saves only changed object types as fresh comparison preferences", async () => {
+        const state = structuredClone(mockInitialState);
+        state.intermediaryOptionsResult = structuredClone(state.defaultDeploymentOptionsResult);
+        state.intermediaryOptionsResult.defaultDeploymentOptions.excludeObjectTypes.value.push(
+            "Aggregates",
+        );
+        globalStateGet.withArgs("mssql.schemaCompare.objectTypes").returns({
+            applicationroles: true,
+        });
+
+        await controller["_reducerHandlers"].get("confirmSchemaOptions")(state, {
+            optionsChanged: false,
+        });
+
+        expect(globalStateUpdate).to.have.been.calledWith("mssql.schemaCompare.objectTypes", {
+            applicationroles: true,
+            aggregates: true,
+        });
+    });
+
+    test("confirm without object type changes leaves saved preferences unchanged", async () => {
+        const state = structuredClone(mockInitialState);
+        state.intermediaryOptionsResult = structuredClone(state.defaultDeploymentOptionsResult);
+        state.intermediaryOptionsResult.defaultDeploymentOptions.booleanOptionsDictionary.allowDropBlockingAssemblies.value = false;
+
+        await controller["_reducerHandlers"].get("confirmSchemaOptions")(state, {
+            optionsChanged: false,
+        });
+
+        expect(globalStateUpdate).not.to.have.been.calledWith("mssql.schemaCompare.objectTypes");
+    });
+
+    test("concurrent confirmations retain changes from both comparisons", async () => {
+        let saved: Record<string, boolean> = {};
+        let releaseFirst!: () => void;
+        let signalStarted!: () => void;
+        const firstStarted = new Promise<void>((resolve) => (signalStarted = resolve));
+        const firstFinished = new Promise<void>((resolve) => (releaseFirst = resolve));
+        globalStateGet.withArgs("mssql.schemaCompare.objectTypes").callsFake(() => saved);
+        globalStateUpdate.callsFake(async (_key, value) => {
+            if (Object.keys(saved).length === 0) {
+                signalStarted();
+                await firstFinished;
+            }
+            saved = value;
+        });
+        const first = structuredClone(mockInitialState);
+        first.intermediaryOptionsResult = structuredClone(first.defaultDeploymentOptionsResult);
+        first.intermediaryOptionsResult.defaultDeploymentOptions.excludeObjectTypes.value.push(
+            "Aggregates",
+        );
+        const second = structuredClone(mockInitialState);
+        second.intermediaryOptionsResult = structuredClone(second.defaultDeploymentOptionsResult);
+        second.intermediaryOptionsResult.defaultDeploymentOptions.excludeObjectTypes.value.push(
+            "Assemblies",
+        );
+        const confirm = controller["_reducerHandlers"].get("confirmSchemaOptions");
+        const firstResult = confirm(first, { optionsChanged: false });
+        await firstStarted;
+        const secondResult = confirm(second, { optionsChanged: false });
+        releaseFirst();
+        await Promise.all([firstResult, secondResult]);
+
+        expect(saved).to.deep.equal({ aggregates: true, assemblies: true });
+    });
+
     test("project endpoint reads scripts and schema provider from the in-process provider", async () => {
         const projectProvider = sandbox.createStubInstance(SqlDatabaseProjectProvider);
         const projectPath = sourceEndpointInfo.projectFilePath;
