@@ -5,7 +5,7 @@
 
 import { test, expect } from "./baseFixtures";
 import { getWebviewByTitle, runCommandFromPalette } from "./utils/testHelpers";
-import { useSharedVsCodeLifecycle } from "./utils/testLifecycle";
+import { reproStep, useSharedVsCodeLifecycle } from "./utils/testLifecycle";
 import { ContainerEngine } from "../../src/sharedInterfaces/azureSqlDatabase";
 
 test.describe("Azure SQL deployment options", () => {
@@ -14,6 +14,10 @@ test.describe("Azure SQL deployment options", () => {
             initialConfig: {
                 "mssql.showChangelogOnUpdate": false,
                 "mssql.enableExperimentalFeatures": false,
+                "mssql.connectionGroups": [
+                    { id: "ROOT", name: "ROOT" },
+                    { id: "repro-team", name: "Repro Team", parentId: "ROOT", color: "#e2a400" },
+                ],
             },
         },
     });
@@ -265,5 +269,42 @@ test.describe("Azure SQL deployment options", () => {
             deployment.getByRole("heading", { name: "Run locally", level: 2 }),
         ).toBeVisible({ timeout: 30_000 });
         await deployment.getByRole("button", { name: "Cancel", exact: true }).click();
+    });
+
+    test("shows the configured connection group color in the Azure SQL container picker", async () => {
+        const { page } = getContext();
+        await reproStep(page, "Open New Deployment", async () => {
+            await runCommandFromPalette(page, "MS SQL: New Deployment", "MS SQL: New Deployment");
+        });
+        const deployment = await getWebviewByTitle(page, "New Deployment");
+        await reproStep(page, "Choose Azure SQL Database container", async () => {
+            const container = deployment.getByRole("button", {
+                name: /^Azure SQL Database container \(Preview\)/,
+            });
+            await expect(container).toBeVisible({ timeout: 30_000 });
+            await container.click();
+            await expect(
+                deployment.getByText("Azure SQL Database developer container", { exact: true }),
+            ).toBeVisible();
+        });
+        await reproStep(page, "Advance to container configuration", async () => {
+            const next = deployment.getByRole("button", { name: "Next", exact: true });
+            await next.click();
+            await expect(next).toBeEnabled({ timeout: 60_000 });
+            await next.click();
+            await expect(
+                deployment.getByRole("button", { name: "Connection Group" }),
+            ).toBeVisible();
+        });
+        await reproStep(page, "Open the Connection Group picker", async () => {
+            await deployment.getByRole("button", { name: "Connection Group" }).click();
+            await expect(deployment.getByRole("option", { name: "Repro Team" })).toBeVisible();
+        });
+        await reproStep(page, "Check the group color swatch", async () => {
+            const option = deployment.getByRole("option", { name: "Repro Team" });
+            const swatch = option.locator('span[aria-hidden="true"]');
+            await expect(swatch).toBeVisible();
+            await expect(swatch).toHaveCSS("background-color", "rgb(226, 164, 0)");
+        });
     });
 });
