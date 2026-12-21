@@ -1,0 +1,36 @@
+name: Fix reproduced bug
+
+on:
+  workflow_dispatch:
+    inputs:
+      repro_pr:
+        description: Draft repro PR number with a published reproduced verdict
+        type: string
+        required: true
+  schedule:
+    - cron: "17 13 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mssql-bug-fix
+  cancel-in-progress: false
+
+jobs:
+  request-fix:
+    if: >-
+      vars.REPRO_FIX_ENABLED == 'true' &&
+      github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'workflow_dispatch' || vars.REPRO_FIX_AUTO == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Request a separate Copilot fix draft
+        env:
+          REPRO_TOKEN: ${{ secrets.REPRO_COPILOT_TOKEN }}
+          FIX_REPRO_PR: ${{ inputs.repro_pr }}
+        run: node scripts/bug-repro.mjs fix

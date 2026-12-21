@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 const bot = "copilot-swe-agent[bot]";
 const requested = "repro:requested";
+const fixRequested = "repro:fix-requested";
 const verdicts = ["repro:reproduced", "repro:not-reproduced", "repro:blocked"];
 const instructions =
     "This is a functional bug reproduction, not a fix request. Follow the Bug reproduction " +
@@ -67,6 +68,7 @@ export async function intake(api, settings) {
         if (
             !isBug(issue, names) ||
             names.has(requested) ||
+            names.has(fixRequested) ||
             (!settings.manual && !settings.backlog && hasVerdict) ||
             (settings.backlog &&
                 !hasVerdict &&
@@ -184,6 +186,136 @@ async function findReport(api, pr) {
         return latest;
     }
     return reportMarker.test(pr.body ?? "") ? { id: "body", text: pr.body } : undefined;
+}
+
+async function publishedReport(api, issueNumber, prNumber) {
+    // Markers without report= predate follow-up reports.
+    const marker = new RegExp(`<!-- mssql-repro-report pr=${prNumber}(?: report=([\\w-]+))? -->$`);
+    let previous;
+    for await (const comment of api.pages(`/issues/${issueNumber}/comments?`)) {
+        const found = comment.user.login === "github-actions[bot]" && marker.exec(comment.body);
+        if (found) {
+            previous = found[1] ?? "body";
+        }
+    }
+    return previous;
+}
+
+async function fixCandidate(api, number, { repo, branch }) {
+    const pr = await api.rest(`/pulls/${number}`);
+    const reproduced = "repro:reproduced";
+    if (
+        !pr.draft ||
+        pr.state !== "open" ||
+        pr.base.ref !== branch ||
+        pr.base.repo?.full_name !== repo ||
+        pr.head.repo?.full_name !== repo ||
+        !/^[a-f0-9]{40}$/.test(pr.head.sha) ||
+        !labels(pr).has(reproduced) ||
+        !(await isCopilotSession(api, number))
+    ) {
+        return "expected an open, same-repository Copilot repro draft against the default branch";
+    }
+    const report = await findReport(api, pr);
+    const match = report && reportMarker.exec(report.text);
+    if (match?.[2] !== "reproduced") {
+        return "the latest repro report does not say reproduced";
+    }
+
+    const issueNumber = integer(match[1], "report issue number");
+    const issue = await api.rest(`/issues/${issueNumber}`);
+    const names = labels(issue);
+    if (!isBug(issue, names) || !names.has(reproduced) || names.has(requested)) {
+        return "the linked bug is excluded, closed, or has no confirmed repro verdict";
+    }
+    if (names.has(fixRequested)) {
+        return `issue #${issueNumber} already has a fix handoff`;
+    }
+    if ((await publishedReport(api, issueNumber, number)) !== report.id) {
+        return "the latest repro report has not been published on the issue";
+    }
+
+    let linked = false;
+    for await (const page of api.timeline(issueNumber)) {
+        linked ||= [...linkedPullRequests(page)].some((candidate) => candidate.id === pr.node_id);
+        if (
+            [...linkedPullRequests(page, { fixesOnly: true })].some(
+                (candidate) =>
+                    candidate.id !== pr.node_id &&
+                    (candidate.state === "OPEN" || candidate.state === "MERGED"),
+            )
+        ) {
+            return `issue #${issueNumber} already has an open or merged fix PR`;
+        }
+    }
+    if (!linked) {
+        return `the draft is not linked to issue #${issueNumber}`;
+    }
+    for await (const file of api.pages(`/pulls/${number}/files?`)) {
+        if (
+            file.status !== "removed" &&
+            /^extensions\/mssql\/test\/e2e\/.+\.spec\.ts$/.test(file.filename)
+        ) {
+            return { issueNumber, sha: pr.head.sha };
+        }
+    }
+    return "the draft does not add or update an MSSQL smoke spec";
+}
+
+export async function requestFix(api, settings) {
+    const drafts = settings.pr
+        ? [{ number: settings.pr }]
+        : api.pages("/pulls?state=open&sort=created&direction=asc");
+    for await (const draft of drafts) {
+        if (!settings.pr && (!draft.draft || !labels(draft).has("repro:reproduced"))) {
+            continue;
+        }
+        const { number } = draft;
+        const candidate = await fixCandidate(api, number, settings);
+        if (typeof candidate === "string") {
+            const message = `Cannot request a fix from PR #${number}: ${candidate}.`;
+            if (settings.pr) {
+                throw new Error(message);
+            }
+            console.log(message);
+            continue;
+        }
+        const { issueNumber, sha } = candidate;
+        const handoff = [
+            `Original bug: #${issueNumber}`,
+            `Repro draft: #${number} (head \`${sha}\`)`,
+            "Follow **Fixing a confirmed reproduction** in `.github/copilot-instructions.md`.",
+        ].join("\n\n");
+        // Reserve before assigning. Keep the reservation if delivery is uncertain so a retry
+        // cannot start a second session. Manual and scheduled runs share a concurrency group.
+        await api.rest(`/issues/${issueNumber}/labels`, "POST", { labels: [fixRequested] });
+        try {
+            const task = await api.rest("/issues", "POST", {
+                title: `Fix confirmed reproduction for #${issueNumber} (repro #${number})`,
+                body: handoff,
+                assignees: [bot],
+                agent_assignment: {
+                    target_repo: settings.repo,
+                    base_branch: settings.branch,
+                    custom_instructions: handoff,
+                    custom_agent: "",
+                    model: "",
+                },
+            });
+            console.log(`Created fix handoff: ${task.html_url}`);
+            if (!task.assignees.some(isCopilot)) {
+                throw new Error(`GitHub did not assign Copilot to handoff #${task.number}.`);
+            }
+        } catch (error) {
+            throw new Error(
+                `Fix handoff for #${issueNumber} needs review. Verify whether GitHub created or ` +
+                    `assigned the handoff before removing ${fixRequested}: ${error.message}`,
+                { cause: error },
+            );
+        }
+        return;
+    }
+    console.log("No eligible reproduced bugs for a fix handoff.");
 }
 
 const screenshotName = /^[\w.-]{1,200}\.png$/;
@@ -335,14 +467,7 @@ export async function publishVerdict(api, number) {
     const issue = await api.rest(issuePath);
     const names = labels(issue);
     // The last report published for this PR; markers without report= predate follow-ups.
-    const published = new RegExp(`<!-- mssql-repro-report pr=${number}(?: report=([\\w-]+))? -->$`);
-    let previous;
-    for await (const comment of api.pages(`${issuePath}/comments?`)) {
-        const found = comment.user.login === "github-actions[bot]" && published.exec(comment.body);
-        if (found) {
-            previous = found[1] ?? "body";
-        }
-    }
+    const previous = await publishedReport(api, issueNumber, number);
     if (!isBug(issue, names) || (!names.has(requested) && previous === undefined)) {
         console.log(`Issue #${issueNumber} is not awaiting a repro verdict.`);
         return;
@@ -484,6 +609,17 @@ async function main(mode, env) {
         throw new Error("Missing GitHub token. For intake, configure REPRO_COPILOT_TOKEN.");
     }
     const api = github(env.GITHUB_REPOSITORY, env.REPRO_TOKEN);
+    if (mode === "fix") {
+        await requestFix(api, {
+            pr:
+                env.GITHUB_EVENT_NAME === "schedule"
+                    ? undefined
+                    : integer(env.FIX_REPRO_PR, "repro PR number"),
+            repo: env.GITHUB_REPOSITORY,
+            branch: event.repository.default_branch,
+        });
+        return;
+    }
     if (mode === "report") {
         const number = env.REPRO_PR || event.issue?.number;
         await (number

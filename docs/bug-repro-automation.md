@@ -12,7 +12,7 @@ Intake also skips issues with a merged PR explicitly linked as a fix, an open li
 or a pending `repro:requested` label. A merged PR that merely mentions an issue is not a fix.
 Close the prior repro PR before retrying. GitHub does not expose a
 separate trigger for changing an issue's type; a type-only change on an existing issue is
-picked up by the backlog or an on-demand run.
+picked up by the backlog or an on-demand run. A bug reserved for a fix handoff is not requeued for repro.
 
 [Agent instructions](../.github/copilot-instructions.md) define the draft PR report. A
 `reproduced` PR should contain a smoke test that fails on the bug, not an intentionally
@@ -59,8 +59,8 @@ branch, incrementing `K` for each evidence run. It excludes sensitive media and 
 than 10 MiB, and explains missing evidence in the report. The report job reads the folders
 as data through the contents API at the PR head. One PR gallery links the clips next to the
 numbered screenshots for the same attempt, newest run first and pinned to the commit.
-Attempts that failed, timed out or stopped are expanded. A fix built on a `reproduced` PR must
-drop the evidence commits before merging.
+Attempts that failed, timed out or stopped are expanded. A fix PR ports the regression test
+without merging the repro branch or copying its evidence commits.
 
 ## Helping a blocked repro
 
@@ -141,3 +141,39 @@ number instead of `issue_number`. If Copilot fails before
 reporting, first confirm the session has ended. Close its draft if present, remove Copilot's
 assignment and `repro:requested`, and dispatch the issue again. Draft repro PRs are not
 closed automatically; leave the verdict label and comment on the issue when closing one.
+
+## Request a fix for a confirmed repro
+
+The [fix workflow](../.github/workflows/repro-fix.yml) hands a published `reproduced` draft to
+Copilot for a separate fix PR against the default branch. It leaves the original issue's
+assignment and the repro draft intact. The workflow never checks out or executes repro code.
+It requires a same-repository Copilot draft with a smoke spec change, a linked open functional bug,
+matching verdict labels, and the latest report published on the issue. It skips opted-out,
+security and fixed bugs and bugs with a linked open or merged fix.
+
+1. Put the workflow and [fix agent instructions](../.github/copilot-instructions.md#fixing-a-confirmed-reproduction)
+   on the default branch. Reuse the repository's `REPRO_COPILOT_TOKEN` Actions secret and
+   [Copilot setup workflow](../.github/workflows/copilot-setup-steps.yml). No extra PAT permissions
+   are needed. Create the `repro:fix-requested` label and set the Actions variable
+   `REPRO_FIX_ENABLED=true`.
+2. Review the failing test and select **Actions → Fix reproduced bug → Run workflow** on the
+   default branch. Enter the **repro PR number**, not the original issue number. For example,
+   on the fork pilot's default branch:
+
+    ```bash
+    gh workflow run repro-fix.yml --repo allancascante/vscode-mssql --ref automation/bug-repro-pilot -f repro_pr=6
+    ```
+
+3. Open the fix handoff issue from the run log. It links the original bug and repro draft and
+   pins the repro head SHA. Follow the Copilot draft from that handoff. Review that the smoke
+   assertion failed before the product change and passed afterward, that the fix follows the
+   repository's guidelines, and that no evidence commits were copied.
+
+Leave `REPRO_FIX_AUTO` unset for manual-only use. Set `REPRO_FIX_AUTO=true` to let the daily run
+request at most one fix, oldest eligible draft first. Unset `REPRO_FIX_ENABLED` to pause both paths.
+
+The workflow adds `repro:fix-requested` to the original bug before creating the assigned handoff
+to prevent duplicate sessions. If assigning fails, the session stops, or a retry is needed, look
+for an existing handoff and check its session and draft first. Continue that handoff if possible.
+Otherwise stop the session and close any abandoned fix draft and handoff, remove the reservation
+label, and dispatch again. Do not clear the label while an existing fix is in progress.

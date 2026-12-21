@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { intake, publishVerdict } from "./bug-repro.mjs";
+import { intake, publishVerdict, requestFix } from "./bug-repro.mjs";
 
 const bot = { login: "Copilot", id: 198982749 };
 const issue = (number, ...names) => ({
@@ -34,6 +34,157 @@ const settings = {
     repo: "microsoft/vscode-mssql",
     branch: "main",
 };
+
+function fixFixture() {
+    const calls = [];
+    const repo = { full_name: settings.repo };
+    const pr = {
+        number: 42,
+        node_id: "PR_42",
+        draft: true,
+        state: "open",
+        head: { repo, sha: "a".repeat(40) },
+        base: { repo, ref: settings.branch },
+        labels: [{ name: "repro:reproduced" }],
+        body: "<!-- mssql-repro issue=#11 verdict=reproduced -->",
+    };
+    const bug = issue(11, "repro:reproduced");
+    const state = {
+        files: [{ status: "modified", filename: "extensions/mssql/test/e2e/grid/grid.spec.ts" }],
+        timeline: [linked("OPEN", false)],
+        report: "body",
+        assigned: true,
+    };
+    const api = {
+        async *pages(path) {
+            if (path === "/issues/42/timeline?") {
+                yield {
+                    event: "copilot_work_started",
+                    performed_via_github_app: { slug: "copilot-swe-agent" },
+                };
+            } else if (path === "/issues/11/comments?") {
+                yield {
+                    user: { login: "github-actions[bot]" },
+                    body: `<!-- mssql-repro-report pr=42 report=${state.report} -->`,
+                };
+            } else if (path === "/pulls/42/files?") {
+                yield* state.files;
+            } else if (path.startsWith("/pulls?")) {
+                yield { ...pr, number: 41, labels: [{ name: "repro:blocked" }] };
+                yield pr;
+                assert.fail("the daily run must stop after one assignment");
+            }
+        },
+        async *timeline() {
+            yield state.timeline;
+        },
+        async rest(path, method, data) {
+            if (!method) {
+                if (path === "/pulls/42") return pr;
+                if (path === "/issues/11") return bug;
+                assert.fail(`Unexpected lookup ${path}`);
+            }
+            calls.push([method, path, data]);
+            if (path === "/issues/11/labels") {
+                bug.labels.push(...data.labels.map((name) => ({ name })));
+                return;
+            }
+            return {
+                number: 43,
+                html_url: "https://example.test/43",
+                assignees: state.assigned ? [bot] : [],
+            };
+        },
+    };
+    return { api, bug, calls, pr, state };
+}
+
+test("daily fix sweep reserves a reproduced bug and assigns a separate pinned handoff only once", async () => {
+    const { api, calls, pr } = fixFixture();
+    await requestFix(api, settings);
+    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix handoff/);
+    assert.deepEqual(
+        calls.map(([method, path]) => [method, path]),
+        [
+            ["POST", "/issues/11/labels"],
+            ["POST", "/issues"],
+        ],
+    );
+    assert.deepEqual(calls[0][2], { labels: ["repro:fix-requested"] });
+    const task = calls[1][2];
+    assert.deepEqual(task.assignees, ["copilot-swe-agent[bot]"]);
+    assert.equal(task.agent_assignment.base_branch, settings.branch);
+    assert.equal(task.agent_assignment.target_repo, settings.repo);
+    assert.match(
+        task.agent_assignment.custom_instructions,
+        /Original bug: #11[\s\S]*Repro draft: #42/,
+    );
+    assert.ok(task.agent_assignment.custom_instructions.includes(pr.head.sha));
+});
+
+test("manual fix requests reject drafts without published functional repro evidence", async () => {
+    const cases = [
+        [
+            ({ pr }) => {
+                pr.body = "<!-- mssql-repro issue=#11 verdict=blocked -->";
+            },
+            /does not say reproduced/,
+        ],
+        [
+            ({ bug }) => {
+                bug.labels.push({ name: "Security" });
+            },
+            /excluded/,
+        ],
+        [
+            ({ state }) => {
+                state.report = "comment-123";
+            },
+            /not been published/,
+        ],
+        [
+            ({ state }) => {
+                state.timeline = [];
+            },
+            /not linked/,
+        ],
+        [
+            ({ state }) => {
+                state.timeline.push({
+                    ...linked("OPEN", true),
+                    source: { ...linked("OPEN").source, id: "another" },
+                });
+            },
+            /already has an open or merged fix/,
+        ],
+        [
+            ({ state }) => {
+                state.files[0].status = "removed";
+            },
+            /does not add or update/,
+        ],
+        [
+            ({ pr }) => {
+                pr.head.repo = { full_name: "someone/fork" };
+            },
+            /same-repository/,
+        ],
+    ];
+    for (const [arrange, error] of cases) {
+        const fixture = fixFixture();
+        arrange(fixture);
+        await assert.rejects(requestFix(fixture.api, { ...settings, pr: 42 }), error);
+        assert.deepEqual(fixture.calls, []);
+    }
+});
+
+test("an unconfirmed Copilot assignment leaves the reservation for manual recovery", async () => {
+    const { api, state, calls } = fixFixture();
+    state.assigned = false;
+    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /needs review.*did not assign/);
+    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix handoff/);
+    assert.equal(calls.length, 2);
+});
 
 test("backlog skips pending, opted-out, linked and recently checked bugs before applying the limit", async () => {
     const calls = [];
