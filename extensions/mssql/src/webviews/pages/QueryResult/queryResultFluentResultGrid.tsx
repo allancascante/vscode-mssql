@@ -110,6 +110,14 @@ function getQueryResultFluentGridCommandConfiguration(): FluentResultGridCommand
                 placements: [placement.CellContextMenu],
                 groupId: "copyAs",
                 order: 250,
+                isEnabled: ({ selection }) =>
+                    selection !== undefined &&
+                    selection.length > 0 &&
+                    selection.every(
+                        (range) =>
+                            range.fromCell === range.toCell &&
+                            range.fromCell === selection[0].fromCell,
+                    ),
             },
             {
                 id: FluentResultGridCommand.CopyAsInsertInto,
