@@ -246,8 +246,7 @@ async function scriptedDefinition(
     if (info === undefined) {
         return NONE;
     }
-    const operation = info.kind === "table" ? "create" : "alter";
-    const scripted = await input.scripting.script({ target: { ref }, operation });
+    const scripted = await input.scripting.script({ target: { ref }, operation: "create" });
     const anchor = pickAnchor(scripted, anchorRequest, pinned.env.caseSensitive);
     const database = pinned.env.currentDatabase ?? "";
     return {
@@ -256,7 +255,7 @@ async function scriptedDefinition(
                 title: `${info.schema}.${info.name}`,
                 text: scripted.text,
                 anchor,
-                cacheKey: `${database}:${ref.objectId}:${operation}:${scripted.metadataGeneration}`,
+                cacheKey: `${database}:${ref.objectId}:create:${scripted.metadataGeneration}`,
                 ...(scripted.unavailableReason !== undefined
                     ? { unavailableReason: scripted.unavailableReason }
                     : {}),
