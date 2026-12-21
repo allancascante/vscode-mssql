@@ -410,6 +410,7 @@ test.describe("Schema Compare", () => {
 
         await runComparison(frame);
         await expectResults(frame);
+        await setObjectTypesAndRecompare(page, frame, objectTypes, true);
     }
 
     test("Fresh comparison retains the excluded Users object type without an .scmp file", async () => {

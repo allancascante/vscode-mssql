@@ -65,11 +65,35 @@ import type { SqlDatabaseProjectProvider } from "../databaseProjects/projectProv
 const SCHEMA_COMPARE_VIEW_ID = "schemaCompare";
 const SCHEMA_COMPARE_LAYOUT_STATE_KEY = "mssql.schemaCompare.layout";
 const SCHEMA_COMPARE_GROUP_BY_STATE_KEY = "mssql.schemaCompare.groupBy";
+const SCHEMA_COMPARE_OBJECT_TYPES_STATE_KEY = "mssql.schemaCompare.objectTypes";
+
+function withSavedObjectTypes(
+    result: mssql.SchemaCompareOptionsResult,
+    saved: Record<string, boolean>,
+): mssql.SchemaCompareOptionsResult {
+    const options = structuredClone(result);
+    const deployment = options.defaultDeploymentOptions;
+    for (const key of Object.keys(deployment.objectTypesDictionary)) {
+        const excluded = saved[key.toLowerCase()];
+        if (typeof excluded !== "boolean") {
+            continue;
+        }
+        const values = deployment.excludeObjectTypes.value;
+        const index = values.findIndex((value) => value.toLowerCase() === key.toLowerCase());
+        if (excluded && index === -1) {
+            values.push(key);
+        } else if (!excluded && index !== -1) {
+            values.splice(index, 1);
+        }
+    }
+    return options;
+}
 
 export class SchemaCompareWebViewController extends WebviewPanelController<
     SchemaCompareWebViewState,
     SchemaCompareReducers
 > {
+    private static objectTypesUpdateQueue: Promise<void> = Promise.resolve();
     private operationId: string;
     private readonly connectionUris = new Map<string, string>();
     private databaseListRequestGeneration = 0;
@@ -132,7 +156,13 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                 databaseListConnectionId: "",
                 isDatabaseListLoading: false,
                 databaseListError: "",
-                defaultDeploymentOptionsResult: structuredClone(schemaCompareOptionsResult),
+                defaultDeploymentOptionsResult: withSavedObjectTypes(
+                    schemaCompareOptionsResult,
+                    context.globalState.get<Record<string, boolean>>(
+                        SCHEMA_COMPARE_OBJECT_TYPES_STATE_KEY,
+                        {},
+                    ),
+                ),
                 intermediaryOptionsResult: undefined,
                 endpointsSwitched: false,
                 auxiliaryEndpointInfo: undefined,
@@ -941,6 +971,38 @@ export class SchemaCompareWebViewController extends WebviewPanelController<
                 `Confirming schema comparison options - OperationId: ${this.operationId}`,
             );
 
+            const previous = state.defaultDeploymentOptionsResult.defaultDeploymentOptions;
+            const next = state.intermediaryOptionsResult.defaultDeploymentOptions;
+            const before = new Set(
+                previous.excludeObjectTypes.value.map((key) => key.toLowerCase()),
+            );
+            const after = new Set(next.excludeObjectTypes.value.map((key) => key.toLowerCase()));
+            const changes: Record<string, boolean> = {};
+            for (const key of Object.keys(next.objectTypesDictionary)) {
+                const normalized = key.toLowerCase();
+                if (before.has(normalized) !== after.has(normalized)) {
+                    changes[normalized] = after.has(normalized);
+                }
+            }
+            if (Object.keys(changes).length > 0) {
+                const update = SchemaCompareWebViewController.objectTypesUpdateQueue.then(
+                    async () => {
+                        const saved = this._context.globalState.get<Record<string, boolean>>(
+                            SCHEMA_COMPARE_OBJECT_TYPES_STATE_KEY,
+                            {},
+                        );
+                        await this._context.globalState.update(
+                            SCHEMA_COMPARE_OBJECT_TYPES_STATE_KEY,
+                            {
+                                ...saved,
+                                ...changes,
+                            },
+                        );
+                    },
+                );
+                SchemaCompareWebViewController.objectTypesUpdateQueue = update.catch(() => {});
+                await update;
+            }
             state.defaultDeploymentOptionsResult.defaultDeploymentOptions = structuredClone(
                 state.intermediaryOptionsResult.defaultDeploymentOptions,
             );
