@@ -137,15 +137,37 @@ architecture, fixtures, localization, and coding conventions for every changed p
    the test to get a passing result. Avoid unrelated refactors and dependency changes. If a
    safe fix would require broader changes, document what you found and leave the draft for a
    maintainer rather than widening its scope.
-4. Rebuild MSSQL and rerun the same smoke selection, settings, and assertions. Run target lint
-   and directly related tests. Commit the fix separately from the repro test. Reply to the fix
-   request on this PR with the pre-fix SHA, root cause, and exact before/after commands and
-   outcomes. Explain anything not run. Do not claim a fix without seeing the test fail before
-   the change and pass after it. Do not overwrite the repro report or post a new verdict marker;
-   `reproduced` describes the pre-fix result.
-5. After red/green validation, check that the existing gallery links to the reviewed media at
-   a commit SHA. Then remove only this issue's `repro-evidence/issue-<N>/` files from the branch
-   tip in a final cleanup commit, not by rewriting history. Do not delete the gallery or its
-   source commits. If the gallery is missing but the branch has media, leave the media in place
-   and report that cleanup is pending. Leave the PR in draft. A maintainer can verify the links,
-   add the closing reference, and squash-merge after review; never merge or close it yourself.
+4. Rebuild MSSQL and rerun the same smoke selection, settings, and assertions with
+   `ENABLE_ELECTRON_VIDEO_RECORDING=true` and `E2E_REPRO_SCREENSHOT_DIR` set to the absolute path
+   `<repo root>/fix-evidence/issue-<N>/run-<K>`. Start `K` at 1 and increment it for each fix
+   recording run. Reuse the original `reproStep(...)` steps so the passing run has setup,
+   step-by-step, and final screenshots in addition to the video. Run target lint and directly
+   related tests. Commit the fix separately from the repro test.
+5. Review the media for sensitive data as in Bug reproduction step 4. A complete passing
+   attempt needs its `end-passed.png` screenshot and nonempty `.webm`, both for the same attempt.
+   Commit the passing run's reviewed media in a separate commit and record its full SHA. Reply
+   to the fix request on this PR with the fix, pre-fix SHA, environment, exact before/after
+   commands and outcomes, and links to the passing screenshots and video at the media commit.
+   Explain anything not run. Include the following lines in that reply to publish the passing
+   gallery:
+
+    ```markdown
+    Fix: one line describing the root cause and product change, up to 700 characters
+    Passing result: one line with the exact successful assertion and observed value, up to 700 characters
+
+    <!-- mssql-fix-evidence issue=#123 sha=<full media commit SHA> run=1 -->
+    ```
+
+    The report job uses the SHA even after cleanup, and publishes **Passing fix evidence** as a
+    separate gallery. If passing media cannot be captured or safely shared, report what is
+    missing and omit the marker. Do not claim a fix without seeing the test fail before the
+    change and pass after it. Do not overwrite the repro report or post a new repro verdict;
+    `reproduced` describes the pre-fix result.
+
+6. Check that the existing repro gallery links to reviewed media at a commit SHA. Before
+   cleanup, confirm the passing media is committed and link to it using its own commit SHA.
+   Remove only this issue's `repro-evidence/issue-<N>/` and `fix-evidence/issue-<N>/` files from
+   the branch tip in a cleanup commit; do not rewrite history. If the repro gallery is missing
+   but the branch has repro media, leave that media in place and report that cleanup is pending.
+   Keep both galleries and their source commits. Leave the PR in draft for a maintainer to
+   verify the evidence, add the closing reference, and squash-merge after review.

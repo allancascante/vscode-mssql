@@ -501,7 +501,9 @@ test("committed screenshots and videos become one gallery comment pinned to the 
     assert.ok(calls.some(([, , data]) => /Videos: 2 attempt clip\(s\)/.test(data?.body)));
 
     calls.length = 0;
-    comments = [{ id: 7, user: { login: "github-actions[bot]" }, body }];
+    comments = [
+        { id: 7, user: { login: "github-actions[bot]" }, body: `Older gallery\n\n${body}` },
+    ];
     await publishVerdict(api, 42);
     assert.deepEqual(calls[0].slice(0, 2), ["PATCH", "/issues/comments/7"]);
 
@@ -517,4 +519,130 @@ test("committed screenshots and videos become one gallery comment pinned to the 
     comments.push({ user: bot, body: "The original assertion now passes with the fix." });
     await publishVerdict(api, 42);
     assert.deepEqual(calls, [], "keep the pre-fix gallery and verdict after media cleanup");
+});
+
+function passingGalleryFixture() {
+    const calls = [];
+    const repo = { full_name: "microsoft/vscode-mssql" };
+    const sha = "a".repeat(40);
+    const head = "b".repeat(40);
+    const folder = "fix-evidence/issue-11/run-2";
+    const url = "https://github.com/microsoft/vscode-mssql/pull/42";
+    const report = {
+        id: 8,
+        user: bot,
+        body:
+            "Fix: Preserve the group color in the picker.\n" +
+            "Passing result: Repro Team displays rgb(226, 164, 0).\n\n" +
+            `<!-- mssql-fix-evidence issue=#11 sha=${sha} run=2 -->`,
+    };
+    const comments = [
+        {
+            id: 7,
+            user: { login: "github-actions[bot]" },
+            body: "Repro gallery\n\n<!-- mssql-repro-screenshots -->",
+        },
+        report,
+        {
+            ...report,
+            id: 9,
+            user: { login: "reporter" },
+            body: report.body.replace(sha, "c".repeat(40)),
+        },
+    ];
+    const files = [
+        "color-attempt-1-01-Open-picker.png",
+        "color-attempt-1-02-end-passed.png",
+        "color-attempt-1.webm",
+        "color-attempt-2-01-end-failed.png",
+        "color-attempt-2.webm",
+    ];
+    const state = { comparison: "ahead" };
+    const api = {
+        async *pages(path) {
+            if (path === "/issues/42/timeline?") {
+                yield {
+                    event: "copilot_work_started",
+                    performed_via_github_app: { slug: "copilot-swe-agent" },
+                };
+            } else if (path === "/issues/11/comments?") {
+                yield {
+                    user: { login: "github-actions[bot]" },
+                    body: "<!-- mssql-repro-report pr=42 report=body -->",
+                };
+            } else if (path === "/issues/42/comments?") {
+                yield* comments;
+            }
+        },
+        async *timeline() {
+            yield [linked("OPEN")];
+        },
+        async rest(path, method, data) {
+            if (method) {
+                calls.push([method, path, data]);
+            } else if (path === "/pulls/42") {
+                return {
+                    number: 42,
+                    node_id: "PR_42",
+                    html_url: url,
+                    draft: true,
+                    state: "open",
+                    head: { repo, sha: head },
+                    base: { repo },
+                    body: "Evidence: Color was missing.\n<!-- mssql-repro issue=#11 verdict=reproduced -->",
+                };
+            } else if (path === "/issues/11") {
+                return issue(11, "repro:reproduced", "repro:fix-requested");
+            } else if (path === `/compare/${sha}...${head}`) {
+                return { status: state.comparison };
+            } else if (path === `/contents/repro-evidence/issue-11?ref=${head}`) {
+                throw new Error("GET evidence: HTTP 404");
+            } else if (path === `/contents/${folder}?ref=${sha}`) {
+                return files.map((name) => ({ type: "file", name }));
+            } else {
+                assert.fail(`Unexpected lookup ${path}`);
+            }
+        },
+    };
+    return {
+        api,
+        calls,
+        comments,
+        files,
+        state,
+        raw: `https://github.com/${repo.full_name}/raw/${sha}/${folder}`,
+    };
+}
+
+test("publishes an independent passing gallery from the evidence commit even after cleanup", async () => {
+    const { api, calls, comments, raw } = passingGalleryFixture();
+    await publishVerdict(api, 42);
+    const [[method, path, { body }]] = calls;
+    assert.deepEqual([method, path], ["POST", "/issues/42/comments"]);
+    assert.equal(calls.length, 1, "do not replace the repro gallery or verdict");
+    assert.match(body, /Passing fix evidence: 2 screenshot\(s\), 1 video\(s\)/);
+    assert.match(body, /Repro Team displays rgb\(226, 164, 0\)/);
+    assert.match(body, /\/pull\/42#issuecomment-8/);
+    for (const file of [
+        "color-attempt-1-01-Open-picker.png",
+        "color-attempt-1-02-end-passed.png",
+        "color-attempt-1.webm",
+    ]) {
+        assert.ok(body.includes(`${raw}/${file}`));
+    }
+    assert.doesNotMatch(body, /attempt-2/);
+
+    calls.length = 0;
+    comments.push({ id: 10, user: { login: "github-actions[bot]" }, body });
+    await publishVerdict(api, 42);
+    assert.deepEqual(calls, []);
+});
+
+test("rejects incomplete or detached passing fix evidence", async () => {
+    const { api, calls, files, state } = passingGalleryFixture();
+    files.splice(files.indexOf("color-attempt-1.webm"), 1);
+    await assert.rejects(publishVerdict(api, 42), /same attempt/);
+    state.comparison = "diverged";
+    await assert.rejects(publishVerdict(api, 42), /not from its current history/);
+    assert.deepEqual(calls, []);
 });

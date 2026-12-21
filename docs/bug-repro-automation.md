@@ -167,13 +167,18 @@ skips opted-out, security and fixed bugs and bugs with another linked open or me
 3. Open the request comment from the run log. A successful dispatch means the comment was
    posted, not that Copilot started. Watch for Copilot's eyes reaction or the **Copilot started
    work** entry and open **View session** to follow the run. The request pins the pre-fix SHA.
-   The agent replies on the same PR with the exact before/after commands and results; it
-   does not replace the repro report or its `reproduced` verdict.
+   The agent reruns the same smoke test after the fix with step screenshots and a WebM
+   recording. It commits reviewed passing media under `fix-evidence/issue-<N>/run-<K>/` and
+   replies on the same PR with the root cause, exact before/after commands and results, and
+   the media commit. The reporting job publishes a **Passing fix evidence** gallery on the
+   next sweep or `report_pr` dispatch. Look for an `end-passed` screenshot and a video from
+   the same attempt. If media is missing, the agent reports why and the gallery isn't
+   published. The original repro gallery and `reproduced` verdict remain as the baseline.
 4. Before merging, review that the same smoke assertion failed before the product change
-   and passed afterward. Check that the gallery still opens and that **Files changed** has
-   no `repro-evidence/` files. Add the issue-closing reference to the PR description and use
-   **Squash and merge** to keep media out of the default branch's history. Keep history
-   intact on the PR; do not force-push away the commits linked from the gallery.
+   and passed afterward. Check that both galleries still open and that **Files changed** has
+   no `repro-evidence/` or `fix-evidence/` files. Add the issue-closing reference to the PR
+   description and use **Squash and merge** to keep media out of the default branch's history.
+   Do not force-push away the commits linked from either gallery.
 
 Leave `REPRO_FIX_AUTO` unset for manual-only use. Set `REPRO_FIX_AUTO=true` to let the daily run
 request at most one fix, oldest eligible draft first. Unset `REPRO_FIX_ENABLED` to pause both paths.
