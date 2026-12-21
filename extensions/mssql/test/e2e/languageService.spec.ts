@@ -32,8 +32,8 @@ import {
     uniqueDatabaseName,
 } from "./utils/sqlClient";
 import { testCases } from "./utils/testCases";
-import { openNewQueryEditor } from "./utils/testHelpers";
-import { useSharedVsCodeLifecycle } from "./utils/testLifecycle";
+import { getStatusBar, openNewQueryEditor, setQueryText } from "./utils/testHelpers";
+import { reproStep, useSharedVsCodeLifecycle } from "./utils/testLifecycle";
 import { Tag } from "./utils/tags";
 
 /**
@@ -254,6 +254,50 @@ test.describe("MSSQL Extension - Language Service", () => {
                 /CREATE VIEW \[dbo\]\.\[LsView\] AS\s+SELECT Id, Name FROM dbo\.LsTable;/,
             );
         });
+
+        test(
+            "Go to Definition scripts an existing stored procedure as Alter",
+            testCases(5878833),
+            async () => {
+                const { page } = getContext();
+                const procedureReference = "EXEC dbo.LsProcedure @Id = 1;";
+
+                await reproStep(page, "Open and connect a query editor", async () => {
+                    await openNewQueryEditor(page);
+                    await connectActiveEditor(page);
+                });
+                await reproStep(page, `Select database ${databaseName}`, async () => {
+                    await new QuickInput(page).runCommand(
+                        "MS SQL: Change Database",
+                        "MS SQL: Change Database (MSSQL)",
+                    );
+                    await new QuickInput(page).pick(databaseName);
+                    await expect(getStatusBar(page)).toContainText(databaseName, {
+                        timeout: 60 * 1000,
+                    });
+                });
+                await reproStep(page, "Reference dbo.LsProcedure in the query", async () => {
+                    await setQueryText(undefined as never, page, procedureReference);
+                    await page.keyboard.press("Control+Home");
+                    for (let index = 0; index < 12; index++) {
+                        await page.keyboard.press("ArrowRight");
+                    }
+                    await expect.poll(() => getActiveEditorText(page)).toBe(procedureReference);
+                });
+                await reproStep(page, "Invoke Go to Definition on dbo.LsProcedure", async () => {
+                    await page.keyboard.press("F12");
+                    await expect
+                        .poll(() => getActiveEditorText(page), { timeout: 60 * 1000 })
+                        .toMatch(/PROCEDURE \[dbo\]\.\[LsProcedure\]/);
+                });
+
+                const generatedText = await getActiveEditorText(page);
+                console.log("Generated Go to Definition text:", JSON.stringify(generatedText));
+                expect(generatedText).toMatch(
+                    /^ALTER PROCEDURE \[dbo\]\.\[LsProcedure\]\s+@Id INT/,
+                );
+            },
+        );
 
         test("Script view as Drop", testCases(5878832), async () => {
             await expectGeneratedScript(
