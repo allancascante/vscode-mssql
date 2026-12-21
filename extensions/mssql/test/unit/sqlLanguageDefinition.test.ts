@@ -352,14 +352,14 @@ suite("sqlLanguage definition: scripted catalog tables", () => {
 });
 
 suite("sqlLanguage definition: scripted modules", () => {
-    test("view → stored definition text", async () => {
+    test("view → ALTER stored definition text", async () => {
         const run = await definitionAt("SELECT * FROM Sales./*caret*/vOrderSummary;");
         const virtual = virtualOf(run);
         expect(virtual.title).to.equal("Sales.vOrderSummary");
-        expect(virtual.text.startsWith("CREATE VIEW Sales.vOrderSummary")).to.equal(true);
+        expect(virtual.text.startsWith("ALTER VIEW Sales.vOrderSummary")).to.equal(true);
         expect(virtual.anchor).to.deep.equal({
             line: 0,
-            character: "CREATE VIEW Sales.".length,
+            character: "ALTER VIEW Sales.".length,
         });
     });
 
@@ -368,7 +368,7 @@ suite("sqlLanguage definition: scripted modules", () => {
             "SELECT v./*caret*/CustomerName FROM Sales.vOrderSummary v;",
         );
         const virtual = virtualOf(run);
-        expect(virtual.text.startsWith("CREATE VIEW")).to.equal(true);
+        expect(virtual.text.startsWith("ALTER VIEW")).to.equal(true);
         expect(virtual.anchor!.line).to.equal(0);
     });
 
@@ -376,10 +376,11 @@ suite("sqlLanguage definition: scripted modules", () => {
         const run = await definitionAt("EXEC Sales./*caret*/GetOrders;");
         const virtual = virtualOf(run);
         expect(virtual.title).to.equal("Sales.GetOrders");
-        expect(virtual.text.startsWith("CREATE PROCEDURE Sales.GetOrders")).to.equal(true);
+        expect(virtual.text.startsWith("ALTER PROCEDURE Sales.GetOrders")).to.equal(true);
+        expect(virtual.cacheKey).to.match(/^FixtureDb:\d+:alter:1$/);
         expect(virtual.anchor).to.deep.equal({
             line: 0,
-            character: "CREATE PROCEDURE Sales.".length,
+            character: "ALTER PROCEDURE Sales.".length,
         });
     });
 
@@ -388,12 +389,9 @@ suite("sqlLanguage definition: scripted modules", () => {
             "EXEC Sales.GetOrders @CustomerID = 1, /*caret*/@Total = @x OUTPUT;",
         );
         const virtual = virtualOf(run);
-        const definition = STANDARD_FIXTURE_CATALOG.objects.find(
-            (o) => o.name === "GetOrders",
-        )!.definition!;
         expect(virtual.anchor).to.deep.equal({
             line: 0,
-            character: definition.indexOf("@Total"),
+            character: virtual.text.indexOf("@Total"),
         });
     });
 
@@ -401,7 +399,7 @@ suite("sqlLanguage definition: scripted modules", () => {
         const run = await definitionAt("SELECT dbo./*caret*/OrderCount(1);", moduleProvider);
         const virtual = virtualOf(run);
         expect(virtual.title).to.equal("dbo.OrderCount");
-        expect(virtual.text.startsWith("CREATE FUNCTION dbo.OrderCount")).to.equal(true);
+        expect(virtual.text.startsWith("ALTER FUNCTION dbo.OrderCount")).to.equal(true);
     });
 
     test("encrypted module: honest comment-only content, no fabricated body", async () => {
