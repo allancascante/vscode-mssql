@@ -35,7 +35,7 @@ import {
     setTableName,
 } from "./utils/tableDesignerPublishHelpers";
 import { testCases } from "./utils/testCases";
-import { useSharedVsCodeLifecycle } from "./utils/testLifecycle";
+import { reproStep, useSharedVsCodeLifecycle } from "./utils/testLifecycle";
 import { Tag } from "./utils/tags";
 
 async function tableExists(databaseName: string, tableName: string): Promise<boolean> {
@@ -68,6 +68,35 @@ test.describe("Table Designer - create a table", () => {
 
     test.afterAll(async () => {
         await dropDatabaseIfExists(databaseName);
+    });
+
+    test("Closing an untouched New Table designer does not prompt to restore it", async () => {
+        await reproStep(page, "Open New Table from the Tables folder", async () => {
+            const frame = await openNewTableDesigner(page, databaseName);
+            await expect(frame.getByRole("textbox", { name: "Table name" })).toHaveValue(
+                "NewTable",
+            );
+        });
+
+        await reproStep(page, "Close the untouched New Table designer", async () => {
+            await closeDesigner(page, NEW_TABLE_TITLE);
+        });
+
+        await reproStep(page, "Check that no restore prompt appears", async () => {
+            const prompt = page
+                .getByRole("dialog")
+                .filter({ hasText: "has been closed. Would you like to restore it?" });
+            const appeared = await prompt.waitFor({ state: "visible", timeout: 5000 }).then(
+                () => true,
+                (error: Error) => {
+                    if (error.name !== "TimeoutError") {
+                        throw error;
+                    }
+                    return false;
+                },
+            );
+            expect(appeared, "An untouched designer should not prompt to restore").toBe(false);
+        });
     });
 
     test(
