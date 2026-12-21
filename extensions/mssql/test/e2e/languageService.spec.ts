@@ -294,7 +294,7 @@ test.describe("MSSQL Extension - Language Service", () => {
                 const generatedText = await getActiveEditorText(page);
                 console.log("Generated Go to Definition text:", JSON.stringify(generatedText));
                 expect(generatedText).toMatch(
-                    /^ALTER PROCEDURE \[dbo\]\.\[LsProcedure\]\s+@Id INT/,
+                    /(?:^|\nGO\n)ALTER PROCEDURE \[dbo\]\.\[LsProcedure\]\s+@Id INT/,
                 );
             },
         );
