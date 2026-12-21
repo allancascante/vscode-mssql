@@ -52,16 +52,16 @@ function fixFixture() {
     const state = {
         files: [{ status: "modified", filename: "extensions/mssql/test/e2e/grid/grid.spec.ts" }],
         timeline: [linked("OPEN", false)],
+        workEvents: ["copilot_work_started", "copilot_work_finished"],
         report: "body",
-        assigned: true,
+        commentFails: false,
     };
     const api = {
         async *pages(path) {
             if (path === "/issues/42/timeline?") {
-                yield {
-                    event: "copilot_work_started",
-                    performed_via_github_app: { slug: "copilot-swe-agent" },
-                };
+                for (const event of state.workEvents) {
+                    yield { event, performed_via_github_app: { slug: "copilot-swe-agent" } };
+                }
             } else if (path === "/issues/11/comments?") {
                 yield {
                     user: { login: "github-actions[bot]" },
@@ -72,7 +72,7 @@ function fixFixture() {
             } else if (path.startsWith("/pulls?")) {
                 yield { ...pr, number: 41, labels: [{ name: "repro:blocked" }] };
                 yield pr;
-                assert.fail("the daily run must stop after one assignment");
+                assert.fail("the daily run must stop after one fix request");
             }
         },
         async *timeline() {
@@ -89,37 +89,33 @@ function fixFixture() {
                 bug.labels.push(...data.labels.map((name) => ({ name })));
                 return;
             }
-            return {
-                number: 43,
-                html_url: "https://example.test/43",
-                assignees: state.assigned ? [bot] : [],
-            };
+            if (state.commentFails) {
+                throw new Error("comment response timed out");
+            }
+            return { html_url: "https://example.test/pull/42#issuecomment-43" };
         },
     };
     return { api, bug, calls, pr, state };
 }
 
-test("daily fix sweep reserves a reproduced bug and assigns a separate pinned handoff only once", async () => {
+test("daily fix sweep reserves a reproduced bug and requests a fix on its existing draft only once", async () => {
     const { api, calls, pr } = fixFixture();
     await requestFix(api, settings);
-    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix handoff/);
+    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix request/);
     assert.deepEqual(
         calls.map(([method, path]) => [method, path]),
         [
             ["POST", "/issues/11/labels"],
-            ["POST", "/issues"],
+            ["POST", "/issues/42/comments"],
         ],
     );
     assert.deepEqual(calls[0][2], { labels: ["repro:fix-requested"] });
-    const task = calls[1][2];
-    assert.deepEqual(task.assignees, ["copilot-swe-agent[bot]"]);
-    assert.equal(task.agent_assignment.base_branch, settings.branch);
-    assert.equal(task.agent_assignment.target_repo, settings.repo);
+    const { body } = calls[1][2];
     assert.match(
-        task.agent_assignment.custom_instructions,
-        /Original bug: #11[\s\S]*Repro draft: #42/,
+        body,
+        /^@copilot Fix the confirmed functional bug #11 on this PR's existing branch/,
     );
-    assert.ok(task.agent_assignment.custom_instructions.includes(pr.head.sha));
+    assert.ok(body.includes(pr.head.sha));
 });
 
 test("manual fix requests reject drafts without published functional repro evidence", async () => {
@@ -169,6 +165,18 @@ test("manual fix requests reject drafts without published functional repro evide
             },
             /same-repository/,
         ],
+        [
+            ({ state }) => {
+                state.workEvents.push("copilot_work_started");
+            },
+            /current Copilot session has not finished/,
+        ],
+        [
+            ({ state }) => {
+                state.workEvents.length = 0;
+            },
+            /no verified Copilot session/,
+        ],
     ];
     for (const [arrange, error] of cases) {
         const fixture = fixFixture();
@@ -178,11 +186,14 @@ test("manual fix requests reject drafts without published functional repro evide
     }
 });
 
-test("an unconfirmed Copilot assignment leaves the reservation for manual recovery", async () => {
+test("an uncertain fix comment leaves the reservation for manual recovery", async () => {
     const { api, state, calls } = fixFixture();
-    state.assigned = false;
-    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /needs review.*did not assign/);
-    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix handoff/);
+    state.commentFails = true;
+    await assert.rejects(
+        requestFix(api, { ...settings, pr: 42 }),
+        /needs review.*comment response timed out/,
+    );
+    await assert.rejects(requestFix(api, { ...settings, pr: 42 }), /already has a fix request/);
     assert.equal(calls.length, 2);
 });
 
@@ -416,6 +427,9 @@ test("committed screenshots and videos become one gallery comment pinned to the 
         { type: "dir", name: "run-2" },
     ];
     let comments = [];
+    let issueComments = [];
+    let baseBug = issue(11, "repro:requested");
+    let head = "abc1234def";
     const api = {
         async *pages(path) {
             if (path.startsWith("/issues/42/timeline")) {
@@ -425,12 +439,16 @@ test("committed screenshots and videos become one gallery comment pinned to the 
                 };
             }
             if (path.startsWith("/issues/42/comments")) yield* comments;
+            if (path.startsWith("/issues/11/comments")) yield* issueComments;
         },
         async *timeline() {
             yield [linked("OPEN")];
         },
         async rest(path, method, data) {
             if (method) calls.push([method, path, data]);
+            if (path === "/contents/repro-evidence/issue-11?ref=cleanup123") {
+                throw new Error("GET evidence: HTTP 404");
+            }
             if (path === "/contents/repro-evidence/issue-11?ref=abc1234def") return files;
             if (path === "/contents/repro-evidence/issue-11/run-2?ref=abc1234def") {
                 return [
@@ -444,11 +462,11 @@ test("committed screenshots and videos become one gallery comment pinned to the 
                       node_id: "PR_42",
                       draft: true,
                       state: "open",
-                      head: { repo, sha: "abc1234def" },
+                      head: { repo, sha: head },
                       base: { repo },
                       body: "Evidence: Copied value.\nReporter question: none\n<!-- mssql-repro issue=#11 verdict=reproduced -->",
                   }
-                : issue(11, "repro:requested");
+                : baseBug;
         },
     };
 
@@ -486,4 +504,17 @@ test("committed screenshots and videos become one gallery comment pinned to the 
     comments = [{ id: 7, user: { login: "github-actions[bot]" }, body }];
     await publishVerdict(api, 42);
     assert.deepEqual(calls[0].slice(0, 2), ["PATCH", "/issues/comments/7"]);
+
+    calls.length = 0;
+    head = "cleanup123";
+    baseBug = issue(11, "repro:reproduced", "repro:fix-requested");
+    issueComments = [
+        {
+            user: { login: "github-actions[bot]" },
+            body: "<!-- mssql-repro-report pr=42 report=body -->",
+        },
+    ];
+    comments.push({ user: bot, body: "The original assertion now passes with the fix." });
+    await publishVerdict(api, 42);
+    assert.deepEqual(calls, [], "keep the pre-fix gallery and verdict after media cleanup");
 });

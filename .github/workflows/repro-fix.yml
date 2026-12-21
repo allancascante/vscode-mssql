@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Request a separate Copilot fix draft
+      - name: Ask Copilot to fix the bug on its repro PR
         env:
           REPRO_TOKEN: ${{ secrets.REPRO_COPILOT_TOKEN }}
           FIX_REPRO_PR: ${{ inputs.repro_pr }}
