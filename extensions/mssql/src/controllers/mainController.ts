@@ -2215,7 +2215,28 @@ export default class MainController implements vscode.Disposable {
         this._context.subscriptions.push(
             vscode.commands.registerCommand(
                 Constants.cmdFlatFileImport,
-                async (node: ConnectionNode) => {
+                async (node?: TreeNodeInfo) => {
+                    if (!node) {
+                        const profile =
+                            await this.connectionManager.connectionUI.promptForConnection(
+                                await this.connectionManager.connectionStore.getPickListItems(),
+                            );
+                        if (!profile) {
+                            return;
+                        }
+
+                        node =
+                            this._objectExplorerProvider.objectExplorerService.getConnectionNodeFromProfile(
+                                profile as IConnectionProfile,
+                            );
+                        if (!node?.sessionId) {
+                            node = await this.createObjectExplorerSession(profile);
+                        }
+                        if (!node) {
+                            return;
+                        }
+                    }
+
                     const connectionUri = this.connectionManager.getUriForConnection(
                         node.connectionProfile,
                     );
