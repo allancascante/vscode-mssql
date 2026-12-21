@@ -167,7 +167,7 @@ skips opted-out, security and fixed bugs and bugs with another linked open or me
 3. Open the request comment from the run log. A successful dispatch means the comment was
    posted, not that Copilot started. Watch for Copilot's eyes reaction or the **Copilot started
    work** entry and open **View session** to follow the run. The request pins the pre-fix SHA.
-   The agent reruns the same smoke test after the fix with step screenshots and a WebM
+   In the same fix session, the agent reruns the smoke test with step screenshots and a WebM
    recording. It commits reviewed passing media under `fix-evidence/issue-<N>/run-<K>/` and
    replies on the same PR with the root cause, exact before/after commands and results, and
    the media commit. The reporting job publishes a **Passing fix evidence** gallery on the

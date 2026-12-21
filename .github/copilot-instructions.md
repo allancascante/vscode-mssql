@@ -145,11 +145,11 @@ architecture, fixtures, localization, and coding conventions for every changed p
    related tests. Commit the fix separately from the repro test.
 5. Review the media for sensitive data as in Bug reproduction step 4. A complete passing
    attempt needs its `end-passed.png` screenshot and nonempty `.webm`, both for the same attempt.
-   Commit the passing run's reviewed media in a separate commit and record its full SHA. Reply
-   to the fix request on this PR with the fix, pre-fix SHA, environment, exact before/after
-   commands and outcomes, and links to the passing screenshots and video at the media commit.
-   Explain anything not run. Include the following lines in that reply to publish the passing
-   gallery:
+   Commit the passing run's reviewed media in a separate commit and record its full SHA. Post
+   a PR conversation comment (not an inline review comment or a PR description update) with
+   the fix, pre-fix SHA, environment, exact before/after commands and outcomes, and links to the
+   passing screenshots and video at the media commit. Explain anything not run. Include the
+   following lines in that comment to publish the passing gallery:
 
     ```markdown
     Fix: one line describing the root cause and product change, up to 700 characters
