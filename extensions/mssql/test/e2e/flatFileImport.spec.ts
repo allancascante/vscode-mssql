@@ -22,7 +22,11 @@ import {
     openImportWizard,
     selectDataType,
 } from "./utils/flatFileImportHelpers";
-import { getSeededLaunchConfig } from "./utils/seededConnection";
+import {
+    expandObjectExplorerNode,
+    getSeededLaunchConfig,
+    SEEDED_PROFILE_NAME,
+} from "./utils/seededConnection";
 import {
     dropDatabaseIfExists,
     quoteName,
@@ -32,6 +36,7 @@ import {
     uniqueDatabaseName,
 } from "./utils/sqlClient";
 import { testCases } from "./utils/testCases";
+import { getWebviewByTitle } from "./utils/testHelpers";
 import { useSharedVsCodeLifecycle } from "./utils/testLifecycle";
 import { Tag } from "./utils/tags";
 
@@ -105,6 +110,29 @@ test.describe("MSSQL Extension - Flat-file Import", () => {
         );
         return rows;
     }
+
+    test("opens import from the Command Palette", async () => {
+        const quickInput = new QuickInput(vsCodePage);
+        const wizardTab = vsCodePage.getByRole("tab", { name: /^Import Flat File/ });
+        const profile = quickInput.rows.filter({ hasText: SEEDED_PROFILE_NAME });
+
+        await expandObjectExplorerNode(vsCodePage, SEEDED_PROFILE_NAME);
+        await quickInput.open();
+        await quickInput.filter(">MS SQL: Import Data");
+        await expect.poll(() => quickInput.labels()).toContain("MS SQL: Import Data...");
+        await quickInput.pick("MS SQL: Import Data...");
+
+        await expect(wizardTab.or(profile).first()).toBeVisible({ timeout: 30 * 1000 });
+        if (await profile.isVisible()) {
+            await quickInput.pick(SEEDED_PROFILE_NAME);
+        }
+
+        await expect(wizardTab).toBeVisible({ timeout: 60 * 1000 });
+        const wizard = await getWebviewByTitle(vsCodePage, "Import Flat File");
+        await expect(wizard.getByRole("button", { name: "Browse", exact: true })).toBeVisible({
+            timeout: 60 * 1000,
+        });
+    });
 
     test(
         "imports a CSV into a new table using the proposed schema",
