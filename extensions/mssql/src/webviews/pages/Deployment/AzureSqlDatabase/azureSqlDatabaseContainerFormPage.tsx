@@ -27,7 +27,10 @@ import { CollapsibleSection } from "../../../common/collapsibleSection";
 import { locConstants } from "../../../common/locConstants";
 import { DeploymentContext } from "../deploymentStateProvider";
 import { useDeploymentSelector } from "../deploymentSelector";
-import { SearchableDropdown } from "../../../common/searchableDropdown.component";
+import {
+    renderColorSwatch,
+    SearchableDropdown,
+} from "../../../common/searchableDropdown.component";
 import {
     getSqlPasswordValidationError,
     SqlPasswordValidationError,
@@ -110,6 +113,7 @@ export const AzureSqlDatabaseContainerFormPage: React.FC<
     const groupOptions = groups.map((group) => ({
         value: group.value,
         text: group.displayName,
+        color: group.color,
     }));
     const loc = locConstants.azureSqlContainer;
     const isEntraAuthentication = isAzureSqlContainerEntraAuthentication(authenticationType);
@@ -302,6 +306,7 @@ export const AzureSqlDatabaseContainerFormPage: React.FC<
                     showPlaceholder={!form.groupId}
                     placeholder={loc.selectConnectionGroup}
                     disabled={disabled}
+                    renderDecoration={(option) => renderColorSwatch(option.color)}
                     onSelect={(option) => {
                         if (option.value === CREATE_NEW_GROUP_ID) {
                             context.setConnectionGroupDialogState(true);
