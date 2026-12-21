@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { FrameLocator, Page } from "@playwright/test";
+import { FrameLocator, Locator, Page } from "@playwright/test";
 import * as fs from "fs";
 import * as path from "path";
 import { test, expect } from "./baseFixtures";
@@ -23,6 +23,7 @@ import {
     getDifferences,
     getIncludeAllCheckbox,
     getNoDifferencesMessage,
+    getOptionCheckbox,
     getSchemaCompareFrame,
     getToolbarButton,
     isDotnetAvailable,
@@ -50,7 +51,7 @@ import {
 } from "./utils/sqlClient";
 import { testCases } from "./utils/testCases";
 import { VsCodeAppHandle } from "./utils/launchVscodeWithMsSqlExt";
-import { useSharedVsCodeLifecycle } from "./utils/testLifecycle";
+import { reproStep, useSharedVsCodeLifecycle } from "./utils/testLifecycle";
 import { Tag } from "./utils/tags";
 
 /** The SimpleGuitarShop fixture's tables, in foreign key order for seeding. */
@@ -410,6 +411,76 @@ test.describe("Schema Compare", () => {
         await runComparison(frame);
         await expectResults(frame);
     }
+
+    test("Fresh comparison retains the excluded Users object type without an .scmp file", async () => {
+        const { page } = getContext();
+        await ensureDatabase(guitarShopDb);
+        await ensureDatabase(emptyDb);
+
+        let frame: FrameLocator;
+        await reproStep(page, "Open Schema Compare and select the source database", async () => {
+            frame = await openSchemaCompareFromPalette(page);
+            await selectEndpoint(page, frame, "source", {
+                kind: "database",
+                connection: SEEDED_PROFILE_NAME,
+                database: guitarShopDb,
+            });
+        });
+        await reproStep(page, "Select the target database and compare", async () => {
+            await selectEndpoint(page, frame, "target", {
+                kind: "database",
+                connection: SEEDED_PROFILE_NAME,
+                database: emptyDb,
+            });
+            await runComparison(frame);
+            await expectGuitarShopTables(frame, "Add");
+        });
+        let drawer: Locator;
+        await reproStep(page, "Exclude Users in Include Object Types", async () => {
+            drawer = await openOptions(frame);
+            expect(await readOptions(drawer, "Include Object Types", ["Users"])).toEqual({
+                Users: true,
+            });
+            await setOptions(drawer, "Include Object Types", ["Users"], false);
+            await getOptionCheckbox(drawer, "Users").scrollIntoViewIfNeeded();
+        });
+        await reproStep(page, "Confirm the options and recompare", async () => {
+            await confirmOptionsAndRecompare(page, frame, drawer);
+        });
+        await reproStep(page, "Verify Users is excluded in the current comparison", async () => {
+            drawer = await openOptions(frame);
+            expect(await readOptions(drawer, "Include Object Types", ["Users"])).toEqual({
+                Users: false,
+            });
+            await getOptionCheckbox(drawer, "Users").scrollIntoViewIfNeeded();
+        });
+        await reproStep(page, "Close the options", async () => {
+            await drawer.getByRole("button", { name: "OK", exact: true }).click();
+            await expect(drawer).toBeHidden();
+        });
+        await reproStep(page, "Close the comparison without saving an scmp file", async () => {
+            await closeAllEditors(page);
+        });
+        await reproStep(page, "Open a fresh comparison and select the same databases", async () => {
+            frame = await openSchemaCompareFromPalette(page);
+            await selectEndpoint(page, frame, "source", {
+                kind: "database",
+                connection: SEEDED_PROFILE_NAME,
+                database: guitarShopDb,
+            });
+            await selectEndpoint(page, frame, "target", {
+                kind: "database",
+                connection: SEEDED_PROFILE_NAME,
+                database: emptyDb,
+            });
+        });
+        await reproStep(page, "Check whether Users remains excluded", async () => {
+            const drawer = await openOptions(frame);
+            await readOptions(drawer, "Include Object Types", ["Users"]);
+            await getOptionCheckbox(drawer, "Users").scrollIntoViewIfNeeded();
+            await expect(getOptionCheckbox(drawer, "Users")).not.toBeChecked();
+        });
+    });
 
     test(
         "Options and .scmp: dacpac to dacpac options persist through save and open",
