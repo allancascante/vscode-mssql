@@ -5,7 +5,7 @@
 
 import { FrameLocator, Locator } from "@playwright/test";
 import { test, expect } from "../baseFixtures";
-import { useSharedVsCodeLifecycle } from "../utils/testLifecycle";
+import { reproStep, useSharedVsCodeLifecycle } from "../utils/testLifecycle";
 import {
     acquireClipboardLock,
     clearClipboard,
@@ -17,6 +17,7 @@ import { GRID_KEYS, getGridLaunchConfig } from "./gridLaunchConfig";
 import {
     GRID_COMMAND_LABELS,
     GRID_MENU_LABELS,
+    COPY_AS_SUBMENU_LABEL,
     clickCell,
     clickMenuItem,
     getCell,
@@ -532,5 +533,66 @@ test.describe("MSSQL Extension - Results Grid Clipboard", testCases(5878885), ()
             hasText: "Copied",
         });
         await expect(indicator).toHaveAttribute("aria-live", "polite");
+    });
+});
+
+test.describe("IN clause multi-column selection reproduction", () => {
+    const getContext = useSharedVsCodeLifecycle({
+        launchOptions: { initialConfig: getGridLaunchConfig() },
+    });
+
+    test("disables IN clause copy for multiple columns but permits one column", async () => {
+        test.setTimeout(5 * 60 * 1000);
+        const { electronApp, page } = getContext();
+        let resultsFrame: FrameLocator;
+        let grid: Locator;
+
+        await reproStep(page, "Run a query with two numeric columns", async () => {
+            ({ resultsFrame, grid } = await stageQuery(
+                electronApp,
+                page,
+                "SELECT 17 AS FirstValue, 42 AS SecondValue;",
+            ));
+        });
+
+        await reproStep(page, "Inspect IN clause copy for one column", async () => {
+            await clickCell(grid, 0, 0);
+            await openCellContextMenu(grid, 0, 0);
+            await clickMenuItem(resultsFrame, COPY_AS_SUBMENU_LABEL);
+            await expect(
+                resultsFrame.getByRole("menuitem", { name: GRID_COMMAND_LABELS.copyAsInClause }),
+            ).toBeEnabled();
+        });
+
+        await reproStep(page, "Select both result columns", async () => {
+            await page.keyboard.press("Escape");
+            await page.keyboard.press("Escape");
+            await clickCell(grid, 0, 0);
+            await clickCell(grid, 0, 1, { modifiers: ["Shift"] });
+            await expect(grid.locator(".slick-cell.selected")).toHaveCount(2);
+        });
+
+        let enabled = false;
+        await reproStep(page, "Inspect IN clause copy for both columns", async () => {
+            await openCellContextMenu(grid, 0, 0);
+            await expect(grid.locator(".slick-cell.selected")).toHaveCount(2);
+            await clickMenuItem(resultsFrame, COPY_AS_SUBMENU_LABEL);
+            const item = resultsFrame.getByRole("menuitem", {
+                name: GRID_COMMAND_LABELS.copyAsInClause,
+            });
+            await expect(item).toBeVisible();
+            enabled = await item.isEnabled();
+        });
+
+        if (enabled) {
+            await reproStep(page, "Choose IN clause copy and observe the result", async () => {
+                await clickMenuItem(resultsFrame, GRID_COMMAND_LABELS.copyAsInClause);
+                const notification = page.locator(".notifications-toasts .notification-list-item");
+                await expect(notification.first()).toBeVisible({ timeout: 15_000 });
+                console.log("IN clause copy notification:", await notification.first().innerText());
+            });
+        }
+
+        expect(enabled, "IN clause copy should be disabled for multiple columns").toBe(false);
     });
 });
